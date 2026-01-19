@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบลงเวลาปฏิบัติงาน (GPS Locked)</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background-color: #1a202c;
+            /* ใช้ CSS สร้างลายจุดแทนการโหลดรูปจากเว็บอื่น เพื่อป้องกัน Error CORS */
+            background-image: radial-gradient(#4a5568 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        .card-gradient {
+            background: linear-gradient(135deg, #2c3e50 0%, #000000 100%);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- ส่วนตั้งค่า (Admin Config) -->
+    <script>
+        // ==========================================
+        // ⚙️ ตั้งค่าพิกัดสถานที่ทำงานตรงนี้
+        // ==========================================
+        const OFFICE_LAT = 8.300175; // ตัวอย่าง: ละติจูด (ทุ่งใหญ่.)
+        const OFFICE_LNG = 99.392133; // ตัวอย่าง: ลองจิจูด
+        const MAX_DISTANCE_METERS = 500; // ระยะที่อนุญาตให้เช็คอินได้ (เมตร)
+        // ==========================================
+    </script>
+
+    <!-- ฟอร์มลงเวลา -->
+    <div id="input-section" class="w-full max-w-md bg-gray-900/95 backdrop-blur border border-gray-700 p-6 rounded-2xl shadow-2xl text-white relative">
+        
+        <!-- แจ้งเตือนสำหรับ LINE Browser -->
+        <div id="line-alert" class="hidden bg-yellow-600/20 border border-yellow-500/50 rounded-lg p-3 mb-4 text-sm text-yellow-200 flex items-start gap-2">
+            <svg class="w-5 h-5 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+            <div>
+                <strong>คำแนะนำ:</strong> หากเปิดผ่าน LINE อาจมีปัญหากับ GPS หรือการบันทึกรูป <br>
+                <span class="underline cursor-pointer">กรุณากดปุ่ม 3 จุดมุมบนขวา เลือก "เปิดในเบราว์เซอร์อื่น" (Open in Browser)</span>
+            </div>
+        </div>
+
+        <!-- สถานะ GPS -->
+        <div id="gps-status" class="absolute top-4 right-4 text-xs text-gray-500 flex items-center gap-1">
+            <span id="status-dot" class="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span> 
+            <span id="status-text">รอพิกัด...</span>
+        </div>
+
+        <div class="text-center mb-6">
+            <h1 class="text-xl font-bold text-white">ระบบลงเวลา (ระบุพิกัด)</h1>
+            <p class="text-gray-400 text-xs">ระบบจะตรวจสอบตำแหน่งของคุณก่อนบันทึก</p>
+        </div>
+
+        <div class="space-y-4">
+            <div>
+                <label class="block text-xs text-gray-400 mb-1 ml-1">ประเภท</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="selectType('เข้างาน', this)" class="type-btn p-3 rounded-lg border border-gray-600 bg-gray-800 text-sm font-bold text-gray-300">🟢 เข้างาน</button>
+                    <button type="button" onclick="selectType('เลิกงาน', this)" class="type-btn p-3 rounded-lg border border-gray-600 bg-gray-800 text-sm font-bold text-gray-300">🔴 เลิกงาน</button>
+                </div>
+                <input type="hidden" id="inputType" value="">
+            </div>
+
+            <input type="text" id="inputName" placeholder="ชื่อ-นามสกุล" class="w-full p-3 rounded-lg bg-gray-800 border border-gray-600 text-white focus:outline-none focus:border-blue-500">
+            
+            <select id="inputPosition" class="w-full p-3 rounded-lg bg-gray-800 border border-gray-600 text-white focus:outline-none focus:border-blue-500 appearance-none">
+                <option value="" disabled selected>-- เลือกตำแหน่ง --</option>
+                <option value="ครู">ครู</option>
+                <option value="ผู้บริหาร">ผู้บริหาร</option>
+                <option value="บุคลากร">บุคลากร</option>
+            </select>
+
+            <!-- ปุ่ม Submit -->
+            <button onclick="handleMainButtonClick()" id="submitBtn" class="w-full bg-gray-600 text-white font-bold py-3 rounded-lg cursor-not-allowed transition shadow-lg mt-2 flex justify-center items-center gap-2" disabled>
+                <svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                กำลังค้นหาพิกัด...
+            </button>
+        </div>
+        
+        <!-- ชื่อผู้จัดทำในหน้าฟอร์ม -->
+        <div class="mt-4 text-center text-[10px] text-gray-400">
+            ผู้จัดทำ: ปฏิเวท นะวะมวัฒน์
+        </div>
+    </div>
+
+    <!-- ผลลัพธ์ -->
+    <div id="result-section" class="hidden flex-col items-center w-full max-w-sm">
+        <div id="capture-area" class="w-full card-gradient rounded-3xl p-6 text-center shadow-2xl relative overflow-hidden">
+            <div class="flex justify-between items-center border-b border-gray-700 pb-4 mb-4">
+                <div class="text-left">
+                    <h2 class="text-white text-lg font-bold">Time Attendance</h2>
+                    <p class="text-gray-400 text-xs">Official Check-in System</p>
+                </div>
+                <div class="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center text-green-400">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                </div>
+            </div>
+
+            <div class="py-2">
+                <div id="displayType" class="inline-block px-4 py-1 rounded-full text-xs font-bold bg-gray-700 mb-2 uppercase">STATUS</div>
+                <div id="realtime-clock" class="text-5xl font-bold text-white font-mono tracking-widest my-2 drop-shadow-lg">00:00</div>
+                <div id="current-date" class="text-blue-300 text-sm font-medium"></div>
+            </div>
+
+            <div class="mt-6 bg-white/5 rounded-xl p-4 text-left space-y-3 border border-white/5">
+                <div class="flex justify-between"><span class="text-gray-400 text-xs">ชื่อ-สกุล</span><span id="displayName" class="text-white text-sm font-semibold">-</span></div>
+                <div class="flex justify-between"><span class="text-gray-400 text-xs">ตำแหน่ง</span><span id="displayPosition" class="text-white text-sm font-semibold">-</span></div>
+            </div>
+
+            <div class="mt-4 flex items-center justify-center text-green-500 text-[10px] gap-1 bg-green-900/20 py-1 rounded">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                <span id="location-text">Verified Location</span>
+            </div>
+            
+            <!-- ชื่อผู้จัดทำในบัตร -->
+            <div class="mt-2 text-[10px] text-gray-500">
+                ผู้จัดทำ: ปฏิเวท นะวะมวัฒน์
+            </div>
+        </div>
+
+        <div class="mt-6 w-full space-y-3">
+            <button id="saveBtn" onclick="handleSave()" class="w-full bg-blue-600 text-white font-bold py-3 rounded-full hover:bg-blue-500 transition shadow-lg flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                บันทึกรูปภาพ
+            </button>
+            <button onclick="location.reload()" class="w-full text-gray-400 text-sm underline">กลับหน้าหลัก</button>
+        </div>
+    </div>
+
+    <script>
+        const isLine = /Line/i.test(navigator.userAgent);
+        if (isLine) document.getElementById('line-alert').classList.remove('hidden');
+
+        let userLat = 0;
+        let userLng = 0;
+        let isLocationValid = false;
+
+        function initGPS() {
+            const btn = document.getElementById('submitBtn');
+            updateStatus("กำลังค้นหาพิกัด...", "yellow");
+            btn.innerHTML = `<svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> กำลังค้นหาพิกัด...`;
+            btn.disabled = true;
+            btn.classList.add('bg-gray-600', 'cursor-not-allowed');
+            btn.classList.remove('bg-blue-600', 'bg-yellow-600', 'bg-red-900');
+
+            if ("geolocation" in navigator) {
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        userLat = position.coords.latitude;
+                        userLng = position.coords.longitude;
+                        checkDistance(userLat, userLng);
+                    },
+                    (error) => {
+                        let msg = "ไม่พบพิกัด";
+                        if(error.code === error.PERMISSION_DENIED) msg = "ถูกปฏิเสธสิทธิ์ GPS";
+                        else if(error.code === error.TIMEOUT) msg = "หมดเวลาเชื่อมต่อ";
+                        else if(error.code === error.POSITION_UNAVAILABLE) msg = "สัญญาณ GPS ไม่ดี";
+                        console.error("GPS Error:", error.message);
+                        handleGPSError(msg + " (แตะเพื่อลองใหม่)");
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                );
+            } else {
+                handleGPSError("เครื่องไม่รองรับ GPS");
+            }
+        }
+
+        function handleGPSError(msg) {
+            updateStatus("ไม่พบตำแหน่ง", "red");
+            const btn = document.getElementById('submitBtn');
+            btn.innerHTML = "🔄 " + msg;
+            btn.disabled = false;
+            btn.classList.remove('bg-gray-600', 'cursor-not-allowed');
+            btn.classList.add('bg-yellow-600', 'hover:bg-yellow-500');
+            isLocationValid = false;
+        }
+
+        function getDistanceFromLatLonInKm(lat1, lon1, lat2, lon2) {
+            var R = 6371; 
+            var dLat = deg2rad(lat2-lat1);
+            var dLon = deg2rad(lon2-lon1); 
+            var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                    Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * Math.sin(dLon/2) * Math.sin(dLon/2); 
+            var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
+            return R * c * 1000; 
+        }
+
+        function deg2rad(deg) { return deg * (Math.PI/180); }
+
+        function checkDistance(lat, lng) {
+            const distance = getDistanceFromLatLonInKm(lat, lng, OFFICE_LAT, OFFICE_LNG);
+            const btn = document.getElementById('submitBtn');
+
+            if (distance <= MAX_DISTANCE_METERS) {
+                isLocationValid = true;
+                btn.disabled = false;
+                btn.classList.remove('bg-gray-600', 'bg-yellow-600', 'bg-red-900', 'cursor-not-allowed');
+                btn.classList.add('bg-blue-600', 'hover:bg-blue-500');
+                btn.innerHTML = `ยืนยันพิกัด (ห่าง ${Math.floor(distance)} ม.)`;
+                updateStatus("✅ พิกัดถูกต้อง", "green");
+            } else {
+                isLocationValid = false;
+                btn.disabled = false;
+                btn.classList.remove('bg-gray-600', 'bg-blue-600', 'cursor-not-allowed');
+                btn.classList.add('bg-red-900', 'hover:bg-red-800');
+                btn.innerHTML = `❌ อยู่นอกพื้นที่ (${Math.floor(distance)} ม.) กดเพื่อเช็คใหม่`;
+                updateStatus("❌ อยู่นอกเขต", "red");
+            }
+        }
+
+        function updateStatus(text, color) {
+            const dot = document.getElementById('status-dot');
+            const txt = document.getElementById('status-text');
+            const colorClass = color === 'green' ? 'bg-green-500' : (color === 'red' ? 'bg-red-500' : 'bg-yellow-500');
+            dot.className = `w-2 h-2 rounded-full ${colorClass} ${color === 'yellow' ? 'animate-pulse' : ''}`;
+            txt.innerText = text;
+            txt.className = color === 'red' ? 'text-red-400' : (color === 'green' ? 'text-green-400' : 'text-gray-400');
+        }
+
+        function handleMainButtonClick() {
+            if (isLocationValid) submitForm(); else initGPS();
+        }
+
+        window.onload = initGPS;
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('realtime-clock').innerText = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+            document.getElementById('current-date').innerText = now.toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' });
+        }
+        setInterval(updateClock, 1000); updateClock();
+
+        function selectType(type, btnElement) {
+            document.getElementById('inputType').value = type;
+            document.querySelectorAll('.type-btn').forEach(btn => {
+                btn.classList.remove('ring-2', 'ring-green-500', 'ring-red-500', 'bg-gray-700');
+                btn.classList.add('bg-gray-800');
+            });
+            btnElement.classList.remove('bg-gray-800');
+            btnElement.classList.add('bg-gray-700');
+            if(type === 'เข้างาน') btnElement.classList.add('ring-2', 'ring-green-500', 'text-green-400');
+            else btnElement.classList.add('ring-2', 'ring-red-500', 'text-red-400');
+        }
+
+        function submitForm() {
+            const type = document.getElementById('inputType').value;
+            const name = document.getElementById('inputName').value;
+            const pos = document.getElementById('inputPosition').value;
+            if (!type || !name || !pos) return alert("กรุณากรอกข้อมูลให้ครบ");
+
+            const statusBadge = document.getElementById('displayType');
+            statusBadge.innerText = type;
+            if (type === 'เข้างาน') {
+                statusBadge.className = "inline-block px-4 py-1 rounded-full text-sm font-bold bg-green-900/50 text-green-400 mb-2 border border-green-500/30";
+                document.getElementById('realtime-clock').className = "text-6xl font-bold text-green-400 font-mono tracking-widest my-2 drop-shadow-lg";
+            } else {
+                statusBadge.className = "inline-block px-4 py-1 rounded-full text-sm font-bold bg-red-900/50 text-red-400 mb-2 border border-red-500/30";
+                document.getElementById('realtime-clock').className = "text-6xl font-bold text-red-400 font-mono tracking-widest my-2 drop-shadow-lg";
+            }
+
+            document.getElementById('displayName').innerText = name;
+            document.getElementById('displayPosition').innerText = pos;
+            document.getElementById('location-text').innerText = `Verified Location: ${userLat.toFixed(5)}, ${userLng.toFixed(5)}`;
+
+            document.getElementById('input-section').classList.add('hidden');
+            document.getElementById('result-section').classList.remove('hidden');
+            document.getElementById('result-section').classList.add('flex');
+        }
+
+        async function handleSave() {
+            const btn = document.getElementById('saveBtn');
+            const originalText = btn.innerHTML;
+            btn.innerText = "กำลังประมวลผล..."; 
+            btn.disabled = true;
+            
+            try {
+                // สร้าง Canvas
+                const canvas = await html2canvas(document.getElementById('capture-area'), { 
+                    scale: 3, 
+                    backgroundColor: '#1a202c',
+                    useCORS: false,
+                    logging: false
+                });
+
+                // แปลงเป็น Blob
+                canvas.toBlob(async function(blob) {
+                    if (!blob) {
+                        alert("สร้างไฟล์ไม่สำเร็จ");
+                        resetBtn();
+                        return;
+                    }
+
+                    // สร้าง File object สำหรับ Share API
+                    const file = new File([blob], 'CheckIn.png', { type: 'image/png' });
+
+                    // 1. ตรวจสอบว่า Browser รองรับการแชร์ไฟล์หรือไม่ (Safari iOS, Chrome Android)
+                    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+                        try {
+                            await navigator.share({
+                                title: 'Time Attendance',
+                                text: 'บันทึกเวลาปฏิบัติงาน',
+                                files: [file]
+                            });
+                            resetBtn();
+                            return; // ถ้าแชร์สำเร็จ ก็จบการทำงาน
+                        } catch (err) {
+                            console.log("Share skipped/cancelled", err);
+                            // ถ้าแชร์ไม่ได้ (User กดปิด หรือ Error) ให้ไปต่อที่วิธี Download
+                        }
+                    }
+
+                    // 2. ถ้าแชร์ไม่ได้ หรือเป็น Desktop -> ใช้การดาวน์โหลดแบบ Blob URL
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `CheckIn-${Date.now()}.png`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    
+                    // คืนหน่วยความจำ
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    resetBtn();
+
+                }, 'image/png');
+
+            } catch (err) { 
+                console.error(err); 
+                alert("เกิดข้อผิดพลาด: " + err.message);
+                resetBtn();
+            }
+
+            function resetBtn() {
+                setTimeout(() => {
+                    btn.innerHTML = originalText; 
+                    btn.disabled = false;
+                }, 1000);
+            }
+        }
+    </script>
+</body>
+</html>
